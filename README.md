@@ -40,6 +40,7 @@ This table is updated after each practical class, so you can always see what cha
 | 4 | Preprocessing inside the pipeline + cross-validation -- evaluating a model honestly | A **locked final test set** (20%, stratified, seed 42) is set aside by `split_dev_test()` (replaces `split_train_test()`) and never scored; models are now judged by **stratified 5-fold cross-validation** of the whole pipeline (preprocessing + model) on the development set, reported per fold with mean ± std and the train-validation gap; the classification report and fairness check now use out-of-fold predictions; target encoding switched to scikit-learn's cross-fitting `TargetEncoder` (a row's own label never leaks into its own encoding), encoder/scaler set by hand in `config.yaml` (target encoding + robust scaling, reasons in the comments); **two fixes** in `clean_dataset()`: genuine `NaN`s in categorical columns were being turned into the string `"nan"` (a fake category), so 229 `c_charge_degree` gaps were never imputed or flagged -- fixed in `config.yaml` alone: `"nan"` added to `diagnostics.placeholder_tokens` (the category cleanup's last step turns listed tokens into `NaN`, after its text conversion); and it no longer drops rows -- de-duplication moved to a separate, training-only `drop_duplicate_rows()` (run before the dev/test split), so the same cleaning can run on new data where every row needs a prediction; `src/data_diagnostics.py` removed -- its one cleaning function (`flag_invalid_values`) moved into `preprocessing.py`, and the EDA-only checks (missingness test, duplicate counts) live in the EDA notebooks, not in every pipeline run; `dummy` (majority-class) model added as the floor to beat, and `random_forest` registered (sensible defaults, untuned); the final model is refit on the whole development set after CV; `config.yaml` gains `test_set` and `cv` sections -- see "Model evaluation" below | | 5 | Hyperparameter tuning | Added Optuna tuning and nested cross-validation. Final hyperparameters are selected on the development set; the test set remains locked. |
 | 6 | Ensembles and feature engineering | Added Oblique Random Forest and AdaBoost. Compared tuned ensembles using nested CV and tested three engineered features with Random Forest, AdaBoost and logistic regression. |
 | 7 | Boosting, multiple metrics and scoreboard | Added Gradient Boosting, HistGradientBoosting and Gaussian Naive Bayes. Reported eight metrics, tuned using ROC-AUC, and saved results in results/runs.csv. Evaluated all nine models, with 30-trial nested CV for the eight learned models. |
+| 8 | XGBoost and feature selection | Added XGBoost and a vote-based feature selector inside the pipeline. Compared tuned XGBoost with and without feature selection on the same five outer folds. |
 
 ## Preprocessing decisions
 
@@ -439,3 +440,11 @@ results/run_20261126_014112.txt
 
 Final HistGradientBoosting report:
 results/run_20261126_015309.txt
+## Week 8 – Does XGBoost need all ten features?
+
+| XGBoost configuration | Features in final model | Mean outer-fold ROC-AUC ± SD |
+|---|---:|---:|
+| With vote-based feature selection | 2 | 0.725 ± 0.013 |
+| With all features | 10 | 0.728 ± 0.014 |
+
+Both configurations used the same five outer folds and 30 Optuna trials per study, with feature selection fitted inside the pipeline. The final selector retained age and priors_count with min_votes = 1. The two-feature configuration scored higher on one of five folds and had a mean paired ROC-AUC difference of −0.0027 (selected minus all features). The corrected paired t-test gave t(4) = −1.008 and p = 0.371 (two-sided). The smaller model achieved similar observed ROC-AUC with eight fewer features, although these five folds do not establish equivalence.

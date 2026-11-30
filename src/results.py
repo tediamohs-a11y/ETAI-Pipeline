@@ -54,6 +54,7 @@ def save_run(
         f"Model: {config['model']['type']}  "
         f"params={config['model'].get('params')}\n"
         f"Tuning enabled: {tuning.get('enabled', False)}\n"
+        f"Feature selection: {config.get('feature_selection', {})}\n"        
         f"Tuning settings: {tuning}\n"
         f"Preprocessing: encoder={preprocessing['encoder']}  "
         f"scaler={preprocessing['scaler']}\n"

@@ -5,6 +5,8 @@ from datetime import datetime
 import optuna
 import yaml
 from sklearn.model_selection import StratifiedKFold
+import tempfile
+import numpy as np
 
 from src.data import load_data
 from src.preprocessing import (
@@ -35,7 +37,7 @@ def load_config(path: str = "config.yaml") -> dict:
         return yaml.safe_load(file)
 
 
-def main():
+def run_pipeline(cache_dir):
     config = load_config()
     run = datetime.now().strftime("%Y%m%d_%H%M%S")
     model_type = config["model"]["type"]
@@ -119,9 +121,14 @@ def main():
         f"Locked test rows: {len(X_test)} (not evaluated)",
         flush=True,
     )
+    selection_config = config.get("feature_selection", {})
+    selection_enabled = selection_config.get("enabled", False)
 
     pipeline = build_pipeline(
-        config["preprocessing"], config["model"]
+        config["preprocessing"],
+        config["model"],
+        selection_config,
+        memory=cache_dir,
     )
     floor_pipeline = build_pipeline(
         config["preprocessing"],
@@ -172,7 +179,12 @@ def main():
     study = None
 
     if tuning_enabled:
-        search_space = search_spaces[model_type]
+        search_space = dict(search_spaces[model_type])
+
+        if selection_enabled:
+            search_space.update(
+                selection_config.get("search_space", {})
+            )
         n_trials = tuning_config["n_trials"]
         tuning_seed = tuning_config["random_state"]
 
@@ -266,6 +278,28 @@ def main():
 
     pipeline.fit(X_dev, y_dev)
 
+    feature_names = np.asarray(
+        pipeline.named_steps["prep"].get_feature_names_out()
+    )
+
+    if "select" in pipeline.named_steps:
+        selector = pipeline.named_steps["select"]
+        kept_features = feature_names[selector.get_support()]
+        selected_min_votes = selector.min_votes
+    else:
+        kept_features = feature_names
+        selected_min_votes = None
+
+    feature_text = (
+        f"Feature selection enabled: {selection_enabled}\n"
+        f"Selected min_votes: {selected_min_votes}\n"
+        f"Features kept: {len(kept_features)}/{len(feature_names)}\n"
+        + "\n".join(str(name) for name in kept_features)
+    )
+
+    print("\n" + feature_text)
+    report += "\n\n" + feature_text
+
     refit = (
         f"Final model: {model_type} refit on "
         f"{len(X_dev)} development rows."
@@ -279,6 +313,14 @@ def main():
         "run": run,
         "data": config["data"]["path"],
         "model": model_type,
+        "feature_selection": (
+            "vote" if selection_enabled else "none"
+        ),
+        "selected_min_votes": selected_min_votes,
+        "n_features_kept": len(kept_features),
+        "kept_features": "; ".join(
+            str(name) for name in kept_features
+        ),
         "tuned": tuning_enabled,
         "n_trials": (
             tuning_config["n_trials"] if tuning_enabled else 0
@@ -327,6 +369,8 @@ def main():
             [
                 "run",
                 "model",
+                "feature_selection",
+                "n_features_kept",
                 "tuned",
                 "n_trials",
                 "mean",
@@ -355,6 +399,14 @@ def main():
     print(f"\n{refit}\n{locked}")
     print(f"Full report saved to {path}")
     print(f"Scoreboard saved to {scoreboard_path}")
+
+
+def main():
+    # Automatically remove the run's cache, including on errors.
+    with tempfile.TemporaryDirectory(
+        prefix="pipeline_cache_"
+    ) as cache_dir:
+        run_pipeline(cache_dir)
 
 
 if __name__ == "__main__":
